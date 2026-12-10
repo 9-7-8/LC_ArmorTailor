@@ -1,0 +1,5 @@
+SUMMARY
+  LethalLevelLoader (IAmBatby-LethalLevelLoader 1.7.13): 1 distinct error, 1 time
+  No mod named: 2 distinct errors, 2 times
+  In total: 3 errors (3 distinct).
+

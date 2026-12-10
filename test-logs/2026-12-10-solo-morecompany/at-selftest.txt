@@ -1,0 +1,49 @@
+FACT test = on
+PASS menu: the Armor tab opens next to Suits in MoreCompany's screen
+FACT items: companyarmor.leather, companyarmor.kevlar, companyarmor.aluminum, companyarmor.steel, companyarmor.heavysteel, companyarmor.spartan, companyarmor.vibranium, companyarmor.unobtanium, companyarmor.harness, companyarmor.boots, companyarmor.webcutters
+PASS menu: every drawn armor item is listed (8 tiers, harness, boots, web cutters)
+FACT companyarmor.leather: main 50069 texels (67,41,21), trim 0 texels (0,0,0), height 1
+PASS menu: companyarmor.leather has a main part
+FACT companyarmor.kevlar: main 50069 texels (26,27,30), trim 0 texels (0,0,0), height 1
+PASS menu: companyarmor.kevlar has a main part
+FACT companyarmor.aluminum: main 101829 texels (110,112,118), trim 14488 texels (141,145,152), height 1
+PASS menu: companyarmor.aluminum has a main part
+FACT companyarmor.steel: main 16500 texels (176,192,216), trim 1900 texels (107,94,86), height 0.8
+PASS menu: companyarmor.steel has a main part
+FACT companyarmor.heavysteel: main 101829 texels (54,52,52), trim 14488 texels (89,88,85), height 1
+PASS menu: companyarmor.heavysteel has a main part
+FACT companyarmor.spartan: main 18113 texels (55,53,47), trim 9147 texels (86,87,82), height 0.966
+PASS menu: companyarmor.spartan has a main part
+FACT companyarmor.vibranium: main 58548 texels (120,120,120), trim 54776 texels (58,60,63), height 1
+PASS menu: companyarmor.vibranium has a main part
+FACT companyarmor.unobtanium: main 9771 texels (55,55,55), trim 5793 texels (12,12,12), height 0.87
+PASS menu: companyarmor.unobtanium has a main part
+FACT companyarmor.harness: main 4987 texels (27,26,26), trim 3218 texels (88,72,63), height 0.998
+PASS menu: companyarmor.harness has a main part
+FACT companyarmor.boots: main 86361 texels (33,33,34), trim 39360 texels (7,7,7), height 0.83
+PASS menu: companyarmor.boots has a main part
+FACT companyarmor.webcutters: main 18678 texels (123,112,80), trim 8639 texels (31,31,31), height 0.152
+PASS menu: companyarmor.webcutters has a main part
+PASS menu: the picked item is worn by the preview model
+FACT picture = at-1-menu-kevlar-own-look.png
+PASS menu: red on the main part repaints the preview's vest
+FACT picture = at-2-menu-kevlar-red.png
+PASS menu: horizontal stripes paint both colours over the vest
+FACT picture = at-3-menu-kevlar-stripes.png
+PASS menu: the boots' main part paints red
+FACT picture = at-4-menu-boots-red-green.png
+PASS menu: Match my suit gives every item the worn suit's colours
+FACT picture = at-5-menu-match-suit.png
+PASS menu: the share code reads back the same
+PASS menu: the looks are saved (test file, never the player's own)
+FACT menu done: 20 pass, 0 fail
+PASS landed: your worn vest is drawn in your look
+PASS landed: items without a look of yours keep their own
+FACT picture = at-6-own-kevlar-red.png
+PASS landed: the game's suit material is known (glow can show)
+PASS landed: a glowing look gets a glow map
+PASS landed: the rainbow glow is cycling
+PASS landed: the boots take their own look too
+FACT picture = at-7-own-rainbow-glow-blue-boots.png
+PASS landed: with no look, the vest is back to its own material
+FACT landed done: 27 pass, 0 fail
