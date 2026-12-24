@@ -5,6 +5,7 @@ using GameNetcodeStuff;
 using HarmonyLib;
 using Unity.Collections;
 using Unity.Netcode;
+using SuitTailor;
 using UnityEngine;
 
 namespace ArmorTailorMod
@@ -30,6 +31,7 @@ namespace ArmorTailorMod
         {
             CompanyArmorMod.Api.Dressed += OnDressed;
             Mine.Changed += () => { sendAt = Time.unscaledTime + 0.5f; RedrawAll(); };
+            Textures.Changed += () => sendAt = Time.unscaledTime + 0.5f;   // a texture of yours changed: its shared id did too
         }
 
         // ---------------- the lobby ----------------
@@ -44,6 +46,7 @@ namespace ArmorTailorMod
                 if (!IsHost) return;
                 r.ReadValueSafe(out string code);
                 if (!Set(sender, code)) return;
+                TexShare.HintIds(parsed[sender].Items.Values.SelectMany(l => l.TextureIds), sender);
                 Broadcast($"{sender}={code}");
             });
             cm.RegisterNamedMessageHandler(MTable, (sender, r) =>
@@ -99,7 +102,7 @@ namespace ArmorTailorMod
         static void SendMine()
         {
             if (NM == null || !NM.IsListening || NM.CustomMessagingManager == null) return;
-            var code = Mine.Set.ToCode();
+            var code = Mine.Set.NetCode();
             if (IsHost) { Set(NM.LocalClientId, code); Broadcast($"{NM.LocalClientId}={code}"); }
             else Send(MMine, NetworkManager.ServerClientId, code);
         }

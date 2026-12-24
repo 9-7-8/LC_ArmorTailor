@@ -17,7 +17,7 @@ manifest = {
     "version_number": version,
     "website_url": "https://github.com/9-7-8/LC_ArmorTailor",
     "description": "Recolour Company Armor's armor like Suit Tailor's suits: an Armor tab with main and trim colours, stripes, checks, textures, glow and rainbow for every armor piece, or Match my suit. Everyone sees your looks.",
-    "dependencies": ["BepInEx-BepInExPack-5.4.2305", "9_7_8-SuitTailor-0.5.0", "9_7_8-Company_Armor-0.3.0"],
+    "dependencies": ["BepInEx-BepInExPack-5.4.2305", "9_7_8-SuitTailor-0.6.0", "9_7_8-Company_Armor-0.3.0"],
 }
 assert len(manifest["description"]) <= 250, len(manifest["description"])
 

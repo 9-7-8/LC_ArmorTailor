@@ -10,13 +10,13 @@ namespace ArmorTailorMod
     /// the way Suit Tailor recolours the suit: an Armor tab next to Suits, two parts per item (main and trim), each with
     /// a pattern, two colours and glow; or "Match my suit". Everyone in the lobby sees your armor in your looks.</summary>
     [BepInPlugin(Guid, Name, Version)]
-    [BepInDependency(SuitTailorGuid)]
+    [BepInDependency(SuitTailorGuid, "0.6.0")]   // shared textures (TexShare)
     [BepInDependency(CompanyArmorGuid)]
     [BepInDependency(LethalConfigSupport.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(LobbyCompat.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Guid = "nine78.armortailor", Name = "Armor Tailor", Version = "0.1.0";
+        public const string Guid = "nine78.armortailor", Name = "Armor Tailor", Version = "0.1.1";
         internal const string SuitTailorGuid = "nine78.suittailor", CompanyArmorGuid = "nine78.companyarmor";
         internal const string Description = "Recolour Company Armor's armor like Suit Tailor's suits: an Armor tab with patterns, two colours and glow for each item, or Match my suit.";
         internal static ManualLogSource Log;
@@ -32,6 +32,7 @@ namespace ArmorTailorMod
             LobbyCompat.TryRegister(Log);
             Mine.Load();
             Wearers.Init();
+            SuitTailor.TexShare.Arrived += Slot.TextureArrived;
             SuitTailor.Api.AddTab("Armor", ArmorTab.Build);
             new Harmony(Guid).PatchAll(typeof(Wearers));
             var pump = new GameObject("ArmorTailorPump") { hideFlags = HideFlags.HideAndDontSave };

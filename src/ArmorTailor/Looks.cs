@@ -15,6 +15,8 @@ namespace ArmorTailorMod
         public Part[] Parts = new Part[2];
         public ItemLook Clone() => new ItemLook { Parts = Parts.Select(p => p.Clone()).ToArray() };
         public bool AnyGlow => Parts.Any(p => p.Glow > 0);
+        /// <summary>The ids of Suit Tailor's shared textures (TexShare) this look uses.</summary>
+        public IEnumerable<string> TextureIds => Parts.Where(p => p != null && p.Pattern == Pattern.Texture && TexShare.IsId(p.Tex)).Select(p => p.Tex);
     }
 
     /// <summary>Every armor item's look for one player, by Company Armor id. An item that isn't here keeps its own look.
@@ -32,6 +34,15 @@ namespace ArmorTailorMod
         // "companyarmor."), 2 x (pattern | which colour glows << 6, rgb A, rgb B, glow, stripe count, texture name length,
         // texture name): the same part layout as Suit Tailor's ST1 codes.
         public string ToCode() => Prefix + B64(ToBytes());
+
+        /// <summary>The share code sent to other players: custom textures named by Suit Tailor's shared id (0.6.0), never by
+        /// their file name, so the others get the texture too. Main thread.</summary>
+        public string NetCode()
+        {
+            var s = Clone();
+            foreach (var l in s.Items.Values) foreach (var p in l.Parts) if (p != null && p.Pattern == Pattern.Texture) p.Tex = TexShare.NetName(p.Tex);
+            return s.ToCode();
+        }
 
         /// <summary>One item's look, without its id: two items that look the same paint the same.</summary>
         public static string KeyOf(ItemLook l)

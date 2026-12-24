@@ -16,6 +16,7 @@ A Lethal Company (v81) add-on for two of our mods, [Suit Tailor](https://github.
 - **Painting** keeps the texture's own shading (each texel's brightness against its part's average, as Suit Tailor does for the suit). Without glow, the painted texture goes on a copy of Company Armor's material. With glow, it goes on a copy of the game's own suit material (a shader variant the game ships, as Suit Tailor learned the hard way), with a plain mask and a flat normal map in place of the suit's maps, and a glow map; rainbow glow cycles through Suit Tailor's own code. As in Suit Tailor, glow shows once the game's suit material is known, in a lobby.
 - **Bodies:** Company Armor 0.3.0's `Api.Dressed` fires each time a piece is drawn on a body, on every computer; Armor Tailor paints that player's look for that item and swaps the renderers' material. Each painted item owns its material and textures and lets them go when the piece or body goes.
 - **Network:** two named messages, like Suit Tailor's worn suits. Each player sends their share code to the host (`ArmorTailor.Mine`); the host keeps everyone's and passes changes on, and the whole table to anyone who joins (`ArmorTailor.Table`).
+- **Custom textures** (0.1.1, needs Suit Tailor 0.6.0): the code sent to the lobby (`LookSet.NetCode`) names each custom texture by Suit Tailor's shared id (`TexShare.NetName`: a hash of its pixels, never the file name), and the host notes whose they are (`TexShare.HintIds`). A body painted with an id it doesn't have asks Suit Tailor for it (`TexShare.Want`); when it arrives (`TexShare.Arrived`) every look using it is painted again. Sending, receiving, size limits and the disk cache follow Suit Tailor's *Texture sharing* settings. Players on Armor Tailor 0.1.0 see such a part in colour 1.
 - **Saved** in the game's save folder, `SuitTailor/armor-looks.txt` (one share code).
 
 ## Patched game methods
@@ -38,6 +39,8 @@ Shown in LethalConfig when it's installed. LobbyCompatibility: client optional.
 
 ## Testing
 Lethal Company v81, on one Windows PC, with Modpack Builder's Core essentials and Blame Finder. **No human multiplayer play has been done yet**: GitHub pre-releases only until two people have played it.
+
+**0.1.1 (shared textures) builds but hasn't been run in the game yet.** To check with two players: A puts a texture from their own folder (one B doesn't have) on the Kevlar vest's main part and wears the vest; B sees the texture on A's vest, and so does a player who joins later. B's Suit Tailor log says `texture ~… arrived`.
 
 Automated in-game self-test (Debug build only, `--at-test`; never in a release), all on 2026-12-10 with Suit Tailor 0.5.0 and Company Armor 0.3.0 (Debug builds):
 

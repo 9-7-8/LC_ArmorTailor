@@ -115,8 +115,16 @@ namespace ArmorTailorMod
                 return;
             }
             want = look.Clone();
+            foreach (var t in want.TextureIds) TexShare.Want(t);   // another player's texture: asked for; TextureArrived repaints
             wantKey = LookSet.KeyOf(want) + (look.AnyGlow && Painter.GlowTemplate != null ? "+g" : "");
             if (wantKey == haveKey && mat != null) Ready?.Invoke(mat);
+        }
+
+        /// <summary>One of Suit Tailor's shared textures arrived: looks painted without it are painted again.</summary>
+        public static void TextureArrived(string id)
+        {
+            foreach (var s in live)
+                if (s.want != null && s.want.TextureIds.Contains(id)) { s.haveKey = null; s.workKey = null; }
         }
 
         /// <summary>Every frame: start or finish painting.</summary>

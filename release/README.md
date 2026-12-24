@@ -7,7 +7,7 @@ Bought a Kevlar vest and it's the same grey as everyone else's? Want your Sparta
 ## What you can do
 - **Recolour every armor item:** all eight armor tiers, from the leather vest to unobtanium plate, plus the Bracing harness, Weighted boots and Web cutters.
 - **Main and trim:** every item has two parts, each with its own pattern and colours, the same editor as the suit.
-- **Patterns:** solid, vertical, horizontal and diagonal stripes, checkerboard, or any black-and-white picture you put in Suit Tailor's textures folder.
+- **Patterns:** solid, vertical, horizontal and diagonal stripes, checkerboard, or any black-and-white picture you put in Suit Tailor's textures folder. Your crew sees your pictures too: Suit Tailor sends them (never the file name), with its *Texture sharing* settings.
 - **Glow:** make one colour, both, or a flowing rainbow glow. Great for finding each other in the facility.
 - **Match my suit:** one click and all your armor takes the colours of the suit you're wearing.
 - **Share codes:** copy your armor's code and send it to a friend; they paste it and wear the same look.
@@ -20,7 +20,7 @@ The preview model on the right wears the piece you're painting, so you see every
 ![A rainbow-glowing vest and blue boots in the ship](https://raw.githubusercontent.com/9-7-8/LC_ArmorTailor/main/docs/worn-glow.png)
 
 ## Needs
-- [Suit Tailor](https://github.com/9-7-8/LC_SuitTailor) 0.5.0 or newer
+- [Suit Tailor](https://github.com/9-7-8/LC_SuitTailor) 0.6.0 or newer
 - [Company Armor](https://github.com/9-7-8/LC_CompanyArmor) 0.3.0 or newer
 
 Works with or without MoreCompany (the tab sits in MoreCompany's cosmetics screen, or in Suit Tailor's own screen), and with LethalConfig for its one setting: *ShowOthersArmorLooks* (turn it off to see everyone else's armor in its normal look).
