@@ -12,7 +12,8 @@ namespace ArmorTailorMod
     internal class ItemLook
     {
         public const int Main = 0, Trim = 1;
-        public Part[] Parts = new Part[2];
+        public const int PartCount = 2;
+        public Part[] Parts = new Part[PartCount];
         public ItemLook Clone() => new ItemLook { Parts = Parts.Select(p => p.Clone()).ToArray() };
         public bool AnyGlow => Parts.Any(p => p.Glow > 0);
         /// <summary>The ids of Suit Tailor's shared textures (TexShare) this look uses.</summary>
@@ -25,6 +26,9 @@ namespace ArmorTailorMod
     {
         public const string Prefix = "AT1-";
         const string Ns = "companyarmor.";
+        const byte CodeVersion = 1;
+        const int MaxItems = 255, MaxIdBytes = 255;   // each count is one byte in the code
+        const int PatternBits = 0x3F, GlowOnShift = 6;   // a part's first byte, as in Suit Tailor's codes: pattern low, which colour glows on top
         public readonly Dictionary<string, ItemLook> Items = new Dictionary<string, ItemLook>();
 
         public ItemLook Get(string id) => id != null && Items.TryGetValue(id, out var l) ? l : null;
@@ -35,7 +39,7 @@ namespace ArmorTailorMod
         // texture name): the same part layout as Suit Tailor's ST1 codes.
         public string ToCode() => Prefix + B64(ToBytes());
 
-        /// <summary>The share code sent to other players: custom textures named by Suit Tailor's shared id (0.6.0), never by
+        /// <summary>The share code sent to other players: custom textures named by Suit Tailor's shared id, never by
         /// their file name, so the others get the texture too. Main thread.</summary>
         public string NetCode()
         {
@@ -55,13 +59,13 @@ namespace ArmorTailorMod
         byte[] ToBytes()
         {
             var ms = new MemoryStream();
-            ms.WriteByte(1);
-            var items = Items.OrderBy(kv => kv.Key, StringComparer.Ordinal).Take(255).ToList();
+            ms.WriteByte(CodeVersion);
+            var items = Items.OrderBy(kv => kv.Key, StringComparer.Ordinal).Take(MaxItems).ToList();
             ms.WriteByte((byte)items.Count);
             foreach (var kv in items)
             {
                 var id = Encoding.UTF8.GetBytes(Short(kv.Key));
-                ms.WriteByte((byte)Math.Min(255, id.Length)); ms.Write(id, 0, Math.Min(255, id.Length));
+                ms.WriteByte((byte)Math.Min(MaxIdBytes, id.Length)); ms.Write(id, 0, Math.Min(MaxIdBytes, id.Length));
                 foreach (var p in kv.Value.Parts) WritePart(ms, p);
             }
             return ms.ToArray();
@@ -69,12 +73,12 @@ namespace ArmorTailorMod
 
         static void WritePart(MemoryStream ms, Part p)
         {
-            ms.WriteByte((byte)((byte)p.Pattern | ((byte)p.GlowOn << 6)));
+            ms.WriteByte((byte)((byte)p.Pattern | ((byte)p.GlowOn << GlowOnShift)));
             ms.WriteByte(p.A.r); ms.WriteByte(p.A.g); ms.WriteByte(p.A.b);
             ms.WriteByte(p.B.r); ms.WriteByte(p.B.g); ms.WriteByte(p.B.b);
             ms.WriteByte((byte)Mathf.RoundToInt(Mathf.Clamp01(p.Glow) * 255f));
             ms.WriteByte(p.Count);
-            var tex = p.Pattern == Pattern.Texture ? Encoding.UTF8.GetBytes(Design.ClipTex(p.Tex)) : new byte[0];
+            var tex = p.Pattern == Pattern.Texture ? Encoding.UTF8.GetBytes(Design.ClipTex(p.Tex)) : Array.Empty<byte>();
             ms.WriteByte((byte)tex.Length); ms.Write(tex, 0, tex.Length);
         }
 
@@ -91,7 +95,7 @@ namespace ArmorTailorMod
             {
                 var b = UnB64(code);
                 int i = 0;
-                if (b[i++] != 1) return false;
+                if (b[i++] != CodeVersion) return false;
                 int n = b[i++];
                 var s = new LookSet();
                 for (int k = 0; k < n; k++)
@@ -99,19 +103,19 @@ namespace ArmorTailorMod
                     int il = b[i++];
                     var id = Long(Encoding.UTF8.GetString(b, i, il)); i += il;
                     var look = new ItemLook();
-                    for (int p = 0; p < 2; p++)
+                    for (int p = 0; p < ItemLook.PartCount; p++)
                     {
                         var raw = b[i++];
-                        var pat = (byte)(raw & 0x3F);
+                        var pat = (byte)(raw & PatternBits);
                         var part = new Part
                         {
                             Pattern = pat <= (byte)Pattern.Skeleton ? (Pattern)pat : Pattern.Solid,
-                            GlowOn = (GlowOn)(raw >> 6),
+                            GlowOn = (GlowOn)(raw >> GlowOnShift),
                             A = new Color32(b[i++], b[i++], b[i++], 255),
                             B = new Color32(b[i++], b[i++], b[i++], 255),
                         };
                         part.Glow = b[i++] / 255f;
-                        part.Count = (byte)Math.Max(2, (int)b[i++]);
+                        part.Count = (byte)Math.Max((int)Part.MinCount, (int)b[i++]);
                         int tl = b[i++];
                         part.Tex = tl > 0 ? Design.ClipTex(Encoding.UTF8.GetString(b, i, tl)) : "";
                         i += tl;
@@ -122,7 +126,7 @@ namespace ArmorTailorMod
                 set = s;
                 return true;
             }
-            catch { return false; }
+            catch { return false; }   // not a share code (bad base64, or cut short): the caller is told so
         }
 
         static string B64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -192,7 +196,7 @@ namespace ArmorTailorMod
             catch (Exception e) { Plugin.Log.LogError("A handler for armor look changes failed: " + e); }
         }
 
-        /// <summary>"Match my suit" (her pick, 2026-12-10): every armor item takes the worn suit's parts. Armor and the
+        /// <summary>"Match my suit": every armor item takes the worn suit's parts. Armor and the
         /// harness take the shirt and straps; boots and web cutters the gloves-and-boots part and the straps. Patterns
         /// armor can't show (tanks + bands, skeleton) become plain colour 1.</summary>
         public static LookSet FromSuit(Design suit, IEnumerable<string> ids)

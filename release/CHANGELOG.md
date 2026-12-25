@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.3
+- Code clean-up; no change in behaviour.
+
 ## 0.1.2
 - Less memory: a painted armor look is now held once, on the graphics card, and shared by everyone wearing the same look, instead of twice for every player and piece. Four players with three painted pieces each: about 17 MB instead of 34 MB (twice those with glow). Nothing looks different.
 - When Company Armor redraws armor on a body, the paint it already had goes straight back on instead of being painted again.

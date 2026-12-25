@@ -1,9 +1,10 @@
 using System;
+using System.Collections.Generic;
 using GameNetcodeStuff;
 
 namespace ArmorTailorMod
 {
-    /// <summary>For other mods (her standard, 2026-12-08: our mods ship a public API). Best effort: documented, may change
+    /// <summary>For other mods. Best effort: documented, may change
     /// before 1.0. Armor looks travel as share codes ("AT1-..."), the same codes players copy and paste in the Armor tab.</summary>
     public static class Api
     {
@@ -32,6 +33,6 @@ namespace ArmorTailorMod
 
         /// <summary>The ids (Company Armor's) of the items a share code gives a look of its own.</summary>
         public static string[] ItemsIn(string code) =>
-            LookSet.TryParse(code, out var s) ? new System.Collections.Generic.List<string>(s.Items.Keys).ToArray() : new string[0];
+            LookSet.TryParse(code, out var s) ? new List<string>(s.Items.Keys).ToArray() : Array.Empty<string>();
     }
 }

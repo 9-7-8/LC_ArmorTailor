@@ -15,6 +15,10 @@ namespace ArmorTailorMod
     {
         internal class Painted { public Color32[] Albedo, Glow; public Painter.RainbowGlow Rainbow; public int GlowSize; }
 
+        // the same numbers Suit Tailor paints suits with
+        const float ShadeMin = 0.6f, ShadeMax = 1.35f;   // how far the texture's own shading may darken or lighten a painted colour
+        const float Diagonal = 0.7071f;                  // 1 / sqrt(2): diagonal stripes as wide as straight ones
+
         /// <summary>The painting itself (worker thread, no Unity objects).</summary>
         internal static Painted Run(PieceMap m, ItemLook look, int glowSize)
         {
@@ -33,16 +37,16 @@ namespace ArmorTailorMod
                 int r = m.Region[k];
                 if (r == 0) continue;
                 var p = look.Parts[r - 1];
-                float shade = Clamp((float)Math.Sqrt(Lum(m.Base[k]) / m.RefL[r]), 0.6f, 1.35f);
+                float shade = Clamp((float)Math.Sqrt(Lum(m.Base[k]) / m.RefL[r]), ShadeMin, ShadeMax);
                 float u = m.U[k], s = m.S[k];
-                float w = m.Height / Math.Max(2, (int)p.Count);
+                float w = m.Height / Math.Max((int)Part.MinCount, (int)p.Count);
                 float a1;
                 switch (p.Pattern)
                 {
                     case Pattern.Vertical: a1 = Odd(s / w) ? 0f : 1f; break;
                     case Pattern.Horizontal: a1 = Odd(u / w) ? 0f : 1f; break;
-                    case Pattern.DiagonalL: a1 = Odd((u + s) * 0.7071f / w) ? 0f : 1f; break;
-                    case Pattern.DiagonalR: a1 = Odd((u - s) * 0.7071f / w) ? 0f : 1f; break;
+                    case Pattern.DiagonalL: a1 = Odd((u + s) * Diagonal / w) ? 0f : 1f; break;
+                    case Pattern.DiagonalR: a1 = Odd((u - s) * Diagonal / w) ? 0f : 1f; break;
                     case Pattern.Checker: a1 = (Floor(u / w) + Floor(s / w)) % 2 != 0 ? 0f : 1f; break;
                     case Pattern.Texture: var t = texs[r - 1]; a1 = t == null ? 1f : Textures.Sample(t, s / w, u / w); break;
                     default: a1 = 1f; break;
@@ -103,6 +107,16 @@ namespace ArmorTailorMod
         static bool anyUnused;
         static Texture2D mask, flat;
 
+        // the HDRP/Lit properties set here
+        const string BaseColorMap = "_BaseColorMap", MainTex = "_MainTex", EmissiveColorMap = "_EmissiveColorMap";
+        const string EmissiveColor = "_EmissiveColor", EmissiveColorLdr = "_EmissiveColorLDR";
+        const string Metallic = "_Metallic", Smoothness = "_Smoothness";
+        const float DefaultMetallic = 0.2f, DefaultSmoothness = 0.4f;   // when Company Armor's material doesn't say
+        const float CullBack = 2f;        // UnityEngine.Rendering.CullMode.Back
+        const int Aniso = 4;              // as Suit Tailor's suits
+        /// <summary>Ends the key of a look painted onto the glowing kind of material (see <see cref="Slot"/>).</summary>
+        internal const string GlowSuffix = "+g";
+
         readonly string id, name;
         readonly ItemLook look;
         int users;
@@ -129,8 +143,9 @@ namespace ArmorTailorMod
         /// <summary>Eight hex digits that tell this look's material and textures from another's.</summary>
         static string ShortId(string key)
         {
-            uint h = 2166136261;
-            foreach (char c in key) h = (h ^ c) * 16777619;
+            const uint FnvOffset = 2166136261, FnvPrime = 16777619;   // FNV-1a, 32 bits
+            uint h = FnvOffset;
+            foreach (char c in key) h = (h ^ c) * FnvPrime;
             return h.ToString("x8");
         }
 
@@ -214,15 +229,15 @@ namespace ArmorTailorMod
             }
             var oldAlbedo = albedo; var oldGlow = glow;
             albedo = NewTexture(map.W, map.H, p.Albedo, name, keep: false);
-            albedo.anisoLevel = 4;
-            Material.SetTexture("_BaseColorMap", albedo);
-            if (Material.HasProperty("_MainTex")) Material.SetTexture("_MainTex", albedo);
+            albedo.anisoLevel = Aniso;
+            Material.SetTexture(BaseColorMap, albedo);
+            if (Material.HasProperty(MainTex)) Material.SetTexture(MainTex, albedo);
             glow = null;
             if (glows && p.Glow != null)
             {
                 bool cycles = p.Rainbow != null && p.Rainbow.Index.Length > 0;
                 glow = NewTexture(p.GlowSize, p.GlowSize, p.Glow, name + "_glow", keep: cycles);
-                Material.SetTexture("_EmissiveColorMap", glow);
+                Material.SetTexture(EmissiveColorMap, glow);
                 if (cycles)
                 {
                     var topDown = new Color32[p.Glow.Length];   // Suit Tailor's cycling takes the glow top row first
@@ -264,15 +279,15 @@ namespace ArmorTailorMod
             if (m.HasProperty("_NormalMap")) m.SetTexture("_NormalMap", flat);
             if (m.HasProperty("_DetailMap")) m.SetTexture("_DetailMap", null);
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
-            if (m.HasProperty("_BaseColorMap")) m.SetTextureScale("_BaseColorMap", Vector2.one);
-            float metal = own != null && own.HasProperty("_Metallic") ? own.GetFloat("_Metallic") : 0.2f;
-            float smooth = own != null && own.HasProperty("_Smoothness") ? own.GetFloat("_Smoothness") : 0.4f;
+            if (m.HasProperty(BaseColorMap)) m.SetTextureScale(BaseColorMap, Vector2.one);
+            float metal = own != null && own.HasProperty(Metallic) ? own.GetFloat(Metallic) : DefaultMetallic;
+            float smooth = own != null && own.HasProperty(Smoothness) ? own.GetFloat(Smoothness) : DefaultSmoothness;
             foreach (var (prop, v) in new[] { ("_MetallicRemapMin", metal), ("_MetallicRemapMax", metal), ("_SmoothnessRemapMin", smooth), ("_SmoothnessRemapMax", smooth),
                                               ("_AORemapMin", 1f), ("_AORemapMax", 1f), ("_NormalScale", 1f),
-                                              ("_DoubleSidedEnable", 0f), ("_CullMode", 2f), ("_CullModeForward", 2f) })
+                                              ("_DoubleSidedEnable", 0f), ("_CullMode", CullBack), ("_CullModeForward", CullBack) })
                 if (m.HasProperty(prop)) m.SetFloat(prop, v);
-            m.SetColor("_EmissiveColor", Color.white);
-            if (m.HasProperty("_EmissiveColorLDR")) m.SetColor("_EmissiveColorLDR", Color.white);
+            m.SetColor(EmissiveColor, Color.white);
+            if (m.HasProperty(EmissiveColorLdr)) m.SetColor(EmissiveColorLdr, Color.white);
         }
 
         static Texture2D Plain(Color32 c, bool linear, string name)
@@ -323,7 +338,7 @@ namespace ArmorTailorMod
             }
             want = look.Clone();
             foreach (var t in want.TextureIds) TexShare.Want(t);   // another player's texture: asked for; when it arrives the look is painted again
-            wantKey = LookSet.KeyOf(want) + (look.AnyGlow && Painter.GlowTemplate != null ? "+g" : "");
+            wantKey = LookSet.KeyOf(want) + (look.AnyGlow && Painter.GlowTemplate != null ? PaintedLook.GlowSuffix : "");
             if (have != null && have.Key == wantKey) Ready?.Invoke(have.Material);
             else Pump();   // a look that's already painted (another body has it, or this one just had) shows at once
         }
@@ -343,7 +358,7 @@ namespace ArmorTailorMod
         void Pump()
         {
             // the game's suit material (which can glow) turned up: glowing looks are painted again, with their glow
-            if (want != null && want.AnyGlow && Painter.GlowTemplate != null && wantKey != null && !wantKey.EndsWith("+g")) wantKey += "+g";
+            if (want != null && want.AnyGlow && Painter.GlowTemplate != null && wantKey != null && !wantKey.EndsWith(PaintedLook.GlowSuffix)) wantKey += PaintedLook.GlowSuffix;
             // one look at a time: while one is being painted, a newer edit waits its turn
             if (next == null && want != null && wantKey != null && wantKey != have?.Key) next = PaintedLook.Take(id, want, wantKey);
             if (next == null) return;

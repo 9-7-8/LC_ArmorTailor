@@ -8,7 +8,7 @@ using UnityEngine.UI;
 
 namespace ArmorTailorMod
 {
-    /// <summary>The Armor tab next to Suits in Suit Tailor's screen (her pick, 2026-12-10): the armor items on the left,
+    /// <summary>The Armor tab next to Suits in Suit Tailor's screen: the armor items on the left,
     /// Suit Tailor's own part editor on the right (Main and Trim, pattern, two colours, glow), the picked item worn by
     /// the preview model. Edits are yours at once: saved, and sent to the lobby a moment later.</summary>
     internal class ArmorTab
@@ -19,7 +19,7 @@ namespace ArmorTailorMod
         RectTransform listContent;
         readonly List<UiButton> rows = new List<UiButton>();
         UiButton resetBtn, slotA, slotB, glowWhich, patternBtn;
-        readonly UiButton[] partTabs = new UiButton[2];
+        readonly UiButton[] partTabs = new UiButton[ItemLook.PartCount];
         Image swatchA, swatchB;
         TextMeshProUGUI title, status, optionLabel, glowLabel, trimNote;
         Slider optionSlider, glowSlider;
@@ -28,12 +28,20 @@ namespace ArmorTailorMod
         int sel, part, slot;
         bool quiet, shown, changed;
         float saveAt = -1;
-        GameObject[] onModel = new GameObject[0];
+        GameObject[] onModel = Array.Empty<GameObject>();
         Slot preview;
         string previewId;
 
         static readonly string[] PatternLabels = { "Solid", "Vertical stripes", "Horizontal stripes", "Diagonal stripes (left)", "Diagonal stripes (right)", "Checkerboard", "Tanks + bands", "Rainbow", "Texture", "Skeleton" };
         static readonly string[] PartLabels = { "Main", "Trim" };
+
+        const int MaxCount = 60;              // the most stripes or tiles the slider gives (the fewest: Part.MinCount)
+        const byte TextureStartCount = 10;    // tiles start bigger than stripes
+        const float RowPitch = 28f;           // a 26 px row plus the list's 2 px spacing
+        const float SaveAfter = 1f;           // seconds after the last edit before the looks are saved and sent
+        const string ReadingNote = "Reading the armor's texture...";
+        // where a look starts when the item's own colours aren't known yet, and every part's second colour
+        static readonly Color32 FallbackMain = new Color32(90, 90, 90, 255), FallbackTrim = new Color32(40, 40, 40, 255), SecondColour = new Color32(230, 230, 230, 255);
 
         /// <summary>Suit Tailor calls this each time it builds a tailor screen (Api.AddTab).</summary>
         internal static Action<bool> Build(RectTransform panel, Transform model)
@@ -57,7 +65,7 @@ namespace ArmorTailorMod
         void Layout()
         {
             // left: the items
-            var sr = Ui.ScrollList(Ui.TL("Items", panel, 10, 10, 152, 420), Ui.Field, 152, 28f * 3, out listContent);
+            var sr = Ui.ScrollList(Ui.TL("Items", panel, 10, 10, 152, 420), Ui.Field, 152, RowPitch * 3, out listContent);
             sr.verticalScrollbar = Ui.Scrollbar(Ui.TL("ItemsScroll", panel, 164, 10, 16, 420));
             sr.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
             for (int i = 0; i < ids.Length; i++)
@@ -83,7 +91,7 @@ namespace ArmorTailorMod
             Ui.Button(Ui.TL("Paste", panel, X + 202, 46, 196, 30), "Paste code", PasteCode, 14);
             status = Ui.Text(Ui.TL("Status", panel, X, 80, 398, 22), "", 13, TextAlignmentOptions.Left);
 
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < ItemLook.PartCount; i++)
             {
                 int k = i;
                 partTabs[i] = Ui.Button(Ui.TL("Part" + i, panel, X + i * 96, 106, 90, 30), PartLabels[i], () => { part = k; slot = 0; ShowEditor(); }, 13);
@@ -101,7 +109,7 @@ namespace ArmorTailorMod
             slotA.Label.alignment = slotB.Label.alignment = TextAlignmentOptions.Left;
             optionLabel = Ui.Text(Ui.TL("OptLabel", panel, X, 220, 150, 28), "Stripe size", 13, TextAlignmentOptions.Left);
             optionSliderRt = Ui.TL("OptSlider", panel, X + 156, 220, 242, 28);
-            optionSlider = Ui.Slider(optionSliderRt, 2, 60, true, OptionChanged);
+            optionSlider = Ui.Slider(optionSliderRt, Part.MinCount, MaxCount, true, OptionChanged);
             picker = new ColorPicker(panel, X, 258, 200);
             picker.Changed += c => { if (!quiet) SetColour(c); };
             glowLabel = Ui.Text(Ui.TL("GlowLabel", panel, X + 246, 412, 92, 20), "Glow", 13, TextAlignmentOptions.Left);
@@ -148,8 +156,8 @@ namespace ArmorTailorMod
             {
                 Parts = new[]
                 {
-                    new Part { A = map?.MainColour ?? new Color32(90, 90, 90, 255), B = new Color32(230, 230, 230, 255) },
-                    new Part { A = map?.TrimColour ?? new Color32(40, 40, 40, 255), B = new Color32(230, 230, 230, 255) },
+                    new Part { A = map?.MainColour ?? FallbackMain, B = SecondColour },
+                    new Part { A = map?.TrimColour ?? FallbackTrim, B = SecondColour },
                 }
             };
             Mine.Set.Items[Id] = l;
@@ -164,7 +172,7 @@ namespace ArmorTailorMod
                 var l = Look;
                 if (l != null) return l.Parts[part];
                 var map = PieceMap.Get(Id);
-                return new Part { A = part == 0 ? map?.MainColour ?? new Color32(90, 90, 90, 255) : map?.TrimColour ?? new Color32(40, 40, 40, 255), B = new Color32(230, 230, 230, 255) };
+                return new Part { A = part == ItemLook.Main ? map?.MainColour ?? FallbackMain : map?.TrimColour ?? FallbackTrim, B = SecondColour };
             }
         }
 
@@ -175,9 +183,9 @@ namespace ArmorTailorMod
             CloseDropdown();
             title.text = CompanyArmorMod.Api.NameOf(Id) ?? Id;
             resetBtn.Button.interactable = Look != null; resetBtn.Paint();
-            for (int i = 0; i < 2; i++) Ui.SetOn(partTabs[i], i == part);
+            for (int i = 0; i < ItemLook.PartCount; i++) Ui.SetOn(partTabs[i], i == part);
             var map = PieceMap.Get(Id);
-            trimNote.text = map == null ? "Reading the armor's texture..." : map.HasTrim ? "" : "One colour: no trim";
+            trimNote.text = map == null ? ReadingNote : map.HasTrim ? "" : "One colour: no trim";
             var p = ShownPart;
             patternBtn.Label.text = "Pattern: " + PatternName(p) + "  ▾";
             bool two = p.Pattern != Pattern.Solid && p.Pattern != Pattern.Rainbow;
@@ -188,15 +196,17 @@ namespace ArmorTailorMod
             bool stripes = p.Pattern >= Pattern.Vertical && p.Pattern <= Pattern.Checker || p.Pattern == Pattern.Texture;
             optionLabel.gameObject.SetActive(stripes); optionSliderRt.gameObject.SetActive(stripes);
             optionLabel.text = p.Pattern == Pattern.Texture ? "Texture size" : "Stripe size";
-            optionSlider.value = 62 - p.Count;   // right = bigger
+            optionSlider.value = Part.MinCount + MaxCount - p.Count;   // right = bigger
             picker.Set(slot == 0 ? p.A : p.B);
             glowSlider.value = p.Glow;
-            glowLabel.text = p.Glow <= 0 ? "Glow: off" : $"Glow {Mathf.RoundToInt(p.Glow * 100)}%";
+            glowLabel.text = GlowText(p.Glow);
             glowWhich.Button.gameObject.SetActive(p.Glow > 0);
             glowWhich.Label.text = p.GlowOn == GlowOn.Rainbow ? "Rainbow" : !two ? "Colour" : p.GlowOn == GlowOn.First ? "Colour 1" : p.GlowOn == GlowOn.Second ? "Colour 2" : "Both";
             quiet = false;
             Repaint();
         }
+
+        static string GlowText(float g) => g <= 0 ? "Glow: off" : $"Glow {Mathf.RoundToInt(g * 100)}%";
 
         static string PatternName(Part p)
         {
@@ -209,7 +219,7 @@ namespace ArmorTailorMod
         void Edited()
         {
             changed = true;
-            saveAt = Time.unscaledTime + 1f;
+            saveAt = Time.unscaledTime + SaveAfter;
             RowTexts();
             resetBtn.Button.interactable = true; resetBtn.Paint();
             Repaint();
@@ -226,7 +236,7 @@ namespace ArmorTailorMod
         void OptionChanged(float v)
         {
             if (quiet) return;
-            EditLook().Parts[part].Count = (byte)Mathf.Clamp(62 - Mathf.RoundToInt(v), 2, 60);
+            EditLook().Parts[part].Count = (byte)Mathf.Clamp(Part.MinCount + MaxCount - Mathf.RoundToInt(v), Part.MinCount, MaxCount);
             Edited();
         }
 
@@ -235,7 +245,7 @@ namespace ArmorTailorMod
             if (quiet) return;
             var p = EditLook().Parts[part];
             p.Glow = v;
-            glowLabel.text = v <= 0 ? "Glow: off" : $"Glow {Mathf.RoundToInt(v * 100)}%";
+            glowLabel.text = GlowText(v);
             glowWhich.Button.gameObject.SetActive(v > 0);
             Edited();
         }
@@ -251,8 +261,8 @@ namespace ArmorTailorMod
         void SetPattern(Pattern pat, string tex = "")
         {
             var p = EditLook().Parts[part];
-            if (pat == Pattern.Texture && p.Pattern != Pattern.Texture) p.Count = 10;
-            else if (pat >= Pattern.Vertical && pat <= Pattern.Checker && p.Pattern == Pattern.Texture) p.Count = 28;
+            if (pat == Pattern.Texture && p.Pattern != Pattern.Texture) p.Count = TextureStartCount;
+            else if (pat >= Pattern.Vertical && pat <= Pattern.Checker && p.Pattern == Pattern.Texture) p.Count = Part.DefaultCount;
             p.Pattern = pat;
             p.Tex = pat == Pattern.Texture ? tex : "";
             Edited(); ShowEditor();
@@ -328,7 +338,7 @@ namespace ArmorTailorMod
         {
             if (saveAt >= 0 && Time.unscaledTime >= saveAt) SaveNow();
             // the texture's map finished: show its colours and whether it has trim
-            if (shown && Id != null && trimNote.text.StartsWith("Reading") && PieceMap.Get(Id) != null) ShowEditor();
+            if (shown && Id != null && trimNote.text == ReadingNote && PieceMap.Get(Id) != null) ShowEditor();
         }
 
         void SaveNow()
@@ -362,7 +372,7 @@ namespace ArmorTailorMod
         void TakeOffModel()
         {
             foreach (var g in onModel) if (g != null) UnityEngine.Object.Destroy(g);
-            onModel = new GameObject[0];
+            onModel = Array.Empty<GameObject>();
             preview?.Destroy();
             preview = null; previewId = null;
         }

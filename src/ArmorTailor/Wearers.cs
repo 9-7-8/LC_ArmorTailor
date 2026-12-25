@@ -19,6 +19,9 @@ namespace ArmorTailorMod
     {
         const string MMine = "ArmorTailor.Mine", MTable = "ArmorTailor.Table";
         const int MaxCode = 4000;
+        const float SendDelay = 0.5f;       // seconds after the last change before the looks are sent
+        const int WriterHeadroom = 16;      // on top of the string itself (its length prefix)
+        const int MaxMessageBytes = 1 << 16;
         static readonly Dictionary<ulong, string> table = new Dictionary<ulong, string>();
         static readonly Dictionary<ulong, LookSet> parsed = new Dictionary<ulong, LookSet>();
         /// <summary>What's drawn now, per player body and item: the painted look and the renderers showing it.</summary>
@@ -30,11 +33,13 @@ namespace ArmorTailorMod
         internal static void Init()
         {
             CompanyArmorMod.Api.Dressed += OnDressed;
-            Mine.Changed += () => { sendAt = Time.unscaledTime + 0.5f; RedrawAll(); };
-            Textures.Changed += () => sendAt = Time.unscaledTime + 0.5f;   // a texture of yours changed: its shared id did too
+            Mine.Changed += () => { sendAt = Time.unscaledTime + SendDelay; RedrawAll(); };
+            Textures.Changed += () => sendAt = Time.unscaledTime + SendDelay;   // a texture of yours changed: its shared id did too
         }
 
         // ---------------- the lobby ----------------
+        /// <summary>A lobby starts: the network is up by now, so this is where the two messages are hooked up and your
+        /// looks are sent.</summary>
         [HarmonyPostfix, HarmonyPatch(typeof(StartOfRound), "Start")]
         static void Hook()
         {
@@ -66,6 +71,8 @@ namespace ArmorTailorMod
             SendMine();
         }
 
+        /// <summary>The lobby is closing: the messages and callbacks come off before the network goes, and the last
+        /// lobby's looks and paint are let go.</summary>
         [HarmonyPrefix, HarmonyPatch(typeof(StartOfRound), "OnDestroy")]
         static void Unhook()
         {
@@ -115,7 +122,7 @@ namespace ArmorTailorMod
 
         static void Send(string name, ulong to, string payload)
         {
-            using (var w = new FastBufferWriter(FastBufferWriter.GetWriteSize(payload) + 16, Allocator.Temp, 1 << 16))
+            using (var w = new FastBufferWriter(FastBufferWriter.GetWriteSize(payload) + WriterHeadroom, Allocator.Temp, MaxMessageBytes))
             {
                 w.WriteValueSafe(payload);
                 NM.CustomMessagingManager.SendNamedMessage(name, to, w, NetworkDelivery.ReliableFragmentedSequenced);
@@ -171,10 +178,9 @@ namespace ArmorTailorMod
             drawn.Clear();
         }
 
-        /// <summary>For the self-test and the API: the material drawing a player's item now (null: not drawn).</summary>
+        /// <summary>For the self-test: the material drawing a player's item now (null: not drawn).</summary>
         internal static Material MaterialOn(PlayerControllerB p, string id) =>
             drawn.TryGetValue((p, id), out var d) ? d.r.FirstOrDefault(x => x != null)?.sharedMaterial : null;
-        internal static string CodeOf(ulong client) => table.TryGetValue(client, out var c) ? c : null;
         internal static void SettingChanged() => RedrawAll();
     }
 }

@@ -27,6 +27,14 @@ namespace ArmorTailorMod
         public Color32 MainColour, TrimColour;
         public bool HasTrim;
 
+        const float UvGrid = 8192f;        // texture places closer than this count as the same place when joining islands
+        const int UvKeyBits = 20;          // room for one grid coordinate in an island key
+        const float EdgeSlack = 0.001f;    // a texel centre this far outside a triangle still counts as on it
+        const int SeamTexels = 2;          // how far paint spreads past every island's edge
+        const int GroupRounds = 12;        // k-means passes: plenty for two groups
+        const double SameColour = 24;      // group centres closer than this (of 255): one colour, no trim
+        const double MinRefL = 0.02;       // keeps the shade (a division by it) finite on a black part
+
         static readonly Dictionary<string, Task<PieceMap>> maps = new Dictionary<string, Task<PieceMap>>();
 
         /// <summary>The map for an item, once it's ready (null until then, or if the item has no model). Starts the
@@ -80,7 +88,7 @@ namespace ArmorTailorMod
                     int vi = tris[t * 3 + c];
                     if (byVertex.TryGetValue(vi, out var o)) Join(t, o); else byVertex[vi] = t;
                     var uv = uvs[vi];
-                    long key = ((long)Mathf.RoundToInt(Frac(uv.x) * 8192f) << 20) | (long)Mathf.RoundToInt(Frac(uv.y) * 8192f);
+                    long key = ((long)Mathf.RoundToInt(Frac(uv.x) * UvGrid) << UvKeyBits) | (long)Mathf.RoundToInt(Frac(uv.y) * UvGrid);
                     if (byUv.TryGetValue(key, out var o2)) Join(t, o2); else byUv[key] = t;
                 }
             var island = new int[w * h];
@@ -103,7 +111,7 @@ namespace ArmorTailorMod
                         float l1 = ((qx - a.x) * (c.y - a.y) - (c.x - a.x) * (qy - a.y)) / area;
                         float l2 = ((b.x - a.x) * (qy - a.y) - (qx - a.x) * (b.y - a.y)) / area;
                         float l0 = 1 - l1 - l2;
-                        if (l0 < -0.001f || l1 < -0.001f || l2 < -0.001f) continue;
+                        if (l0 < -EdgeSlack || l1 < -EdgeSlack || l2 < -EdgeSlack) continue;
                         var p = verts[i0] * l0 + verts[i1] * l1 + verts[i2] * l2;
                         int k = y * w + x;
                         island[k] = isl;
@@ -112,7 +120,7 @@ namespace ArmorTailorMod
                     }
             }
             // and two texels past every edge, so filtering never shows the old colour along a seam
-            for (int pass = 0; pass < 2; pass++)
+            for (int pass = 0; pass < SeamTexels; pass++)
             {
                 var grow = (int[])island.Clone();
                 for (int y = 0; y < h; y++)
@@ -171,7 +179,7 @@ namespace ArmorTailorMod
             for (int r = 1; r <= 2; r++)
             {
                 double n = Math.Max(1, acc[r, 4]);
-                m.RefL[r] = (float)Math.Max(0.02, acc[r, 3] / n);
+                m.RefL[r] = (float)Math.Max(MinRefL, acc[r, 3] / n);
                 var c = new Color32((byte)(acc[r, 0] / n), (byte)(acc[r, 1] / n), (byte)(acc[r, 2] / n), 255);
                 if (r == 1) m.MainColour = c; else m.TrimColour = c;
             }
@@ -189,14 +197,14 @@ namespace ArmorTailorMod
             double Lum(double[] c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
             var order = Enumerable.Range(0, n).OrderBy(i => Lum(cols[i])).ToList();
             var cen = new[] { (double[])cols[order[n / 5]].Clone(), (double[])cols[order[n - 1 - n / 5]].Clone() };
-            for (int it = 0; it < 12; it++)
+            for (int it = 0; it < GroupRounds; it++)
             {
                 for (int i = 0; i < n; i++) g[i] = Dist(cols[i], cen[0]) <= Dist(cols[i], cen[1]) ? 0 : 1;
                 var sum = new double[2, 4];
                 for (int i = 0; i < n; i++) { for (int c = 0; c < 3; c++) sum[g[i], c] += cols[i][c] * weight[i]; sum[g[i], 3] += weight[i]; }
                 for (int j = 0; j < 2; j++) if (sum[j, 3] > 0) for (int c = 0; c < 3; c++) cen[j][c] = sum[j, c] / sum[j, 3];
             }
-            if (Math.Sqrt(Dist(cen[0], cen[1])) < 24) return new int[n];   // one colour all over: no trim
+            if (Math.Sqrt(Dist(cen[0], cen[1])) < SameColour) return new int[n];   // one colour all over: no trim
             double w0 = 0, w1 = 0;
             for (int i = 0; i < n; i++) if (g[i] == 0) w0 += weight[i]; else w1 += weight[i];
             if (w1 > w0) for (int i = 0; i < n; i++) g[i] = 1 - g[i];
