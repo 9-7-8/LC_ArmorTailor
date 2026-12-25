@@ -21,8 +21,11 @@ namespace ArmorTailorMod
             var outPx = (Color32[])m.Base.Clone();
             bool glow = look.AnyGlow;
             int gs = glowSize;
-            var glowAcc = glow ? new float[gs * gs * 3] : null;
-            var glowN = glow ? new int[gs * gs] : null;
+            // The glow texture is the size of the piece's own texture (both 512), so each glow texel has one texel
+            // under it and is written straight. A bigger piece texture would be averaged down through sums.
+            bool oneToOne = m.W == gs && m.H == gs;
+            var glowPx = glow ? Black(gs * gs) : null;
+            var glowAcc = glow && !oneToOne ? new float[gs * gs * 3] : null;
             float[] rbGain = null, rbPhase = null;
             var texs = look.Parts.Select(p => p.Pattern == Pattern.Texture ? Textures.Get(p.Tex) : null).ToArray();
             for (int k = 0; k < m.Region.Length; k++)
@@ -30,7 +33,7 @@ namespace ArmorTailorMod
                 int r = m.Region[k];
                 if (r == 0) continue;
                 var p = look.Parts[r - 1];
-                float shade = Clamp((float)Math.Sqrt(m.L[k] / m.RefL[r]), 0.6f, 1.35f);
+                float shade = Clamp((float)Math.Sqrt(Lum(m.Base[k]) / m.RefL[r]), 0.6f, 1.35f);
                 float u = m.U[k], s = m.S[k];
                 float w = m.Height / Math.Max(2, (int)p.Count);
                 float a1;
@@ -48,27 +51,25 @@ namespace ArmorTailorMod
                 Color32 c = p.Pattern == Pattern.Rainbow ? Rainbow(ph) : a1 >= 1f ? p.A : a1 <= 0f ? p.B : Lerp(p.B, p.A, a1);
                 outPx[k] = new Color32(B(c.r * shade), B(c.g * shade), B(c.b * shade), 255);
                 if (!glow || p.Glow <= 0) continue;
-                int x = k % m.W, y = k / m.W;
-                int e = (y * gs / m.H) * gs + x * gs / m.W;
+                int e = oneToOne ? k : ((k / m.W) * gs / m.H) * gs + (k % m.W) * gs / m.W;
                 if (p.GlowOn == GlowOn.Rainbow)
                 {
                     if (rbGain == null) { rbGain = new float[gs * gs]; rbPhase = new float[gs * gs]; }
                     rbGain[e] += p.Glow; rbPhase[e] = ph - (float)Math.Floor(ph);
-                    glowN[e]++;
                     continue;
                 }
                 float g = p.Pattern == Pattern.Solid || p.Pattern == Pattern.Rainbow || p.GlowOn == GlowOn.Both ? 1f : p.GlowOn == GlowOn.First ? a1 : 1f - a1;
-                glowAcc[e * 3] += c.r * p.Glow * g; glowAcc[e * 3 + 1] += c.g * p.Glow * g; glowAcc[e * 3 + 2] += c.b * p.Glow * g;
-                glowN[e]++;
+                float gr = c.r * p.Glow * g, gg = c.g * p.Glow * g, gb = c.b * p.Glow * g;
+                if (oneToOne) glowPx[e] = new Color32(B(gr), B(gg), B(gb), 255);
+                else { glowAcc[e * 3] += gr; glowAcc[e * 3 + 1] += gg; glowAcc[e * 3 + 2] += gb; }
             }
-            var res = new Painted { Albedo = outPx, GlowSize = gs };
+            var res = new Painted { Albedo = outPx, Glow = glowPx, GlowSize = gs };
             if (glow)
             {
-                // texels per glow texel (the same size now: both are 512)
-                float per = Math.Max(1f, (float)m.W * m.H / (gs * gs));
-                res.Glow = new Color32[gs * gs];
-                for (int e = 0; e < res.Glow.Length; e++)
-                    res.Glow[e] = new Color32(B(glowAcc[e * 3] / per), B(glowAcc[e * 3 + 1] / per), B(glowAcc[e * 3 + 2] / per), 255);
+                float per = Math.Max(1f, (float)m.W * m.H / (gs * gs));   // texels under each glow texel
+                if (glowAcc != null)
+                    for (int e = 0; e < glowPx.Length; e++)
+                        glowPx[e] = new Color32(B(glowAcc[e * 3] / per), B(glowAcc[e * 3 + 1] / per), B(glowAcc[e * 3 + 2] / per), 255);
                 if (rbGain != null)
                 {
                     var idx = Enumerable.Range(0, rbGain.Length).Where(e => rbGain[e] > 0).ToArray();
@@ -82,108 +83,170 @@ namespace ArmorTailorMod
             }
             return res;
         }
+
+        static Color32[] Black(int n)
+        {
+            var px = new Color32[n];
+            var black = new Color32(0, 0, 0, 255);
+            for (int i = 0; i < n; i++) px[i] = black;
+            return px;
+        }
     }
 
-    /// <summary>One painted look in use: an item on one body (or the designer's preview). It owns its material and
-    /// textures, repaints when the look changes, and hands the material to whoever is drawing the item.</summary>
-    internal class Slot
+    /// <summary>One item painted in one look: a material and its textures, shared by every body (and the designer's
+    /// preview) showing that item in that look. Painted off the main thread when first asked for, painted again into
+    /// the same material when a shared texture it was waiting for arrives, destroyed once nothing uses it.</summary>
+    internal class PaintedLook
     {
-        static readonly List<Slot> live = new List<Slot>();
+        static readonly Dictionary<string, PaintedLook> all = new Dictionary<string, PaintedLook>();
+        static readonly List<string> unused = new List<string>();
+        static bool anyUnused;
         static Texture2D mask, flat;
 
-        readonly string id;
-        string wantKey, haveKey, workKey;
-        ItemLook want;
+        readonly string id, name;
+        readonly ItemLook look;
+        int users;
         Task<Paint.Painted> work;
-        Material mat;
-        bool matGlows;
-        Texture2D albedo, glowTex;
-        /// <summary>Called with the material each time it's (re)painted.</summary>
-        public Action<Material> Ready;
+        bool stale;     // a texture it was painted without arrived
+        bool glows;     // its material is the glowing kind (decided when it's first painted)
+        Texture2D albedo, glow;
 
-        public Slot(string id) { this.id = id; live.Add(this); }
+        /// <summary>The look's key (see <see cref="Slot"/>): two slots with the same item and key share one of these.</summary>
+        public readonly string Key;
+        /// <summary>Null until it has been painted.</summary>
+        public Material Material { get; private set; }
+        /// <summary>Painting it threw: it will never have a material.</summary>
+        public bool Failed { get; private set; }
 
-        public Material Material => mat;
-
-        /// <summary>Paint this look (null: the item's own look: Ready gets Company Armor's material).</summary>
-        public void Want(ItemLook look)
+        PaintedLook(string id, ItemLook look, string key)
         {
-            if (look == null)
-            {
-                want = null; wantKey = null;
-                Ready?.Invoke(CompanyArmorMod.Api.LookMaterial(id));
-                return;
-            }
-            want = look.Clone();
-            foreach (var t in want.TextureIds) TexShare.Want(t);   // another player's texture: asked for; TextureArrived repaints
-            wantKey = LookSet.KeyOf(want) + (look.AnyGlow && Painter.GlowTemplate != null ? "+g" : "");
-            if (wantKey == haveKey && mat != null) Ready?.Invoke(mat);
+            this.id = id; this.look = look; Key = key;
+            name = $"ArmorTailor_{id.Substring(id.LastIndexOf('.') + 1)}_{ShortId(key)}";
+        }
+
+        static string Index(string id, string key) => id + "|" + key;
+
+        /// <summary>Eight hex digits that tell this look's material and textures from another's.</summary>
+        static string ShortId(string key)
+        {
+            uint h = 2166136261;
+            foreach (char c in key) h = (h ^ c) * 16777619;
+            return h.ToString("x8");
+        }
+
+        /// <summary>The painted look for an item, started if nobody has it yet. Give it back with <see cref="Release"/>.</summary>
+        public static PaintedLook Take(string id, ItemLook look, string key)
+        {
+            if (!all.TryGetValue(Index(id, key), out var p)) all[Index(id, key)] = p = new PaintedLook(id, look.Clone(), key);
+            p.users++;
+            return p;
+        }
+
+        /// <summary>One user less. With none left it's destroyed at the end of the frame's pump, so a body that is
+        /// dressed again in the same frame keeps its paint.</summary>
+        public void Release()
+        {
+            if (--users <= 0) anyUnused = true;
         }
 
         /// <summary>One of Suit Tailor's shared textures arrived: looks painted without it are painted again.</summary>
-        public static void TextureArrived(string id)
+        public static void TextureArrived(string texture)
         {
-            foreach (var s in live)
-                if (s.want != null && s.want.TextureIds.Contains(id)) { s.haveKey = null; s.workKey = null; }
+            foreach (var p in all.Values)
+                if (p.look.TextureIds.Contains(texture)) p.stale = true;
         }
 
-        /// <summary>Every frame: start or finish painting.</summary>
+        /// <summary>Every frame, before the slots: start or finish painting.</summary>
         public static void PumpAll()
         {
-            for (int i = live.Count - 1; i >= 0; i--)
+            foreach (var p in all.Values)
             {
-                try { live[i].Pump(); }
-                catch (Exception e) { Plugin.Log.LogError("Painting an armor look failed: " + e); live[i].work = null; live[i].wantKey = live[i].haveKey; }
+                try { p.Pump(); }
+                catch (Exception e) { p.Fail(e); }
             }
+        }
+
+        /// <summary>Every frame, after the slots: destroy the looks nothing uses any more.</summary>
+        public static void Sweep()
+        {
+            if (!anyUnused) return;
+            anyUnused = false;
+            foreach (var kv in all) if (kv.Value.users <= 0) unused.Add(kv.Key);
+            foreach (var k in unused) { all[k].Destroy(); all.Remove(k); }
+            unused.Clear();
         }
 
         void Pump()
         {
-            // the game's suit material (which can glow) turned up: repaint glowing looks
-            if (want != null && want.AnyGlow && Painter.GlowTemplate != null && wantKey != null && !wantKey.EndsWith("+g")) wantKey += "+g";
-            if (work != null)
+            if (work == null)
             {
-                if (!work.IsCompleted) return;
-                var done = work; var key = workKey; work = null;
-                if (!done.IsFaulted && key == wantKey) { Upload(done.Result); haveKey = key; Ready?.Invoke(mat); }
+                if (Failed || (Material != null && !stale)) return;
+                var map = PieceMap.Get(id);
+                if (map == null) return;   // still being worked out
+                stale = false;
+                work = Task.Run(() => Paint.Run(map, look, Painter.GlowSize));
+                return;
             }
-            if (want == null || wantKey == null || wantKey == haveKey) return;
-            var map = PieceMap.Get(id);
-            if (map == null) return;   // still being worked out
-            var look = want; workKey = wantKey;
-            work = Task.Run(() => Paint.Run(map, look, Painter.GlowSize));
+            if (!work.IsCompleted) return;
+            var done = work; work = null;
+            if (done.IsFaulted) Fail(done.Exception.GetBaseException()); else Upload(done.Result);
         }
 
+        void Fail(Exception e)
+        {
+            Plugin.Log.LogError($"Painting an armor look ({name}) failed: {e}");
+            work = null;
+            Failed = true;
+        }
+
+        /// <summary>Painted pixels become new textures on the look's material (made the first time); the textures it
+        /// had are destroyed. Only a rainbow glow stays readable: Suit Tailor recolours it.</summary>
         void Upload(Paint.Painted p)
         {
-            bool glows = p.Glow != null && Painter.GlowTemplate != null;
             var map = PieceMap.Get(id);
-            if (mat == null || matGlows != glows)
+            if (Material == null)
             {
-                if (mat != null) UnityEngine.Object.Destroy(mat);
+                glows = p.Glow != null && Painter.GlowTemplate != null;
                 var own = CompanyArmorMod.Api.LookMaterial(id);
-                mat = glows ? new Material(Painter.GlowTemplate) : new Material(own);
-                mat.name = "ArmorTailor_" + id;
-                matGlows = glows;
-                if (glows) SetUpGlow(mat, own);
+                Material = glows ? new Material(Painter.GlowTemplate) : new Material(own);
+                Material.name = name;
+                if (glows) SetUpGlow(Material, own);
             }
-            if (albedo == null) albedo = new Texture2D(map.W, map.H, TextureFormat.RGBA32, true, false) { name = "ArmorTailor_" + id, anisoLevel = 4 };
-            albedo.SetPixels32(p.Albedo);
-            albedo.Apply(true, false);
-            mat.SetTexture("_BaseColorMap", albedo);
-            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", albedo);
-            if (!glows) return;
-            if (glowTex == null) glowTex = new Texture2D(p.GlowSize, p.GlowSize, TextureFormat.RGBA32, true, false) { name = "ArmorTailor_glow_" + id };
-            glowTex.SetPixels32(p.Glow);
-            glowTex.Apply(true, false);
-            mat.SetTexture("_EmissiveColorMap", glowTex);
-            if (p.Rainbow != null && p.Rainbow.Index.Length > 0)
+            var oldAlbedo = albedo; var oldGlow = glow;
+            albedo = NewTexture(map.W, map.H, p.Albedo, name, keep: false);
+            albedo.anisoLevel = 4;
+            Material.SetTexture("_BaseColorMap", albedo);
+            if (Material.HasProperty("_MainTex")) Material.SetTexture("_MainTex", albedo);
+            glow = null;
+            if (glows && p.Glow != null)
             {
-                var topDown = new Color32[p.Glow.Length];   // Suit Tailor's cycling takes the glow top row first
-                for (int y = 0; y < p.GlowSize; y++) Array.Copy(p.Glow, y * p.GlowSize, topDown, (p.GlowSize - 1 - y) * p.GlowSize, p.GlowSize);
-                Painter.CycleGlow(glowTex, topDown, p.Rainbow);
+                bool cycles = p.Rainbow != null && p.Rainbow.Index.Length > 0;
+                glow = NewTexture(p.GlowSize, p.GlowSize, p.Glow, name + "_glow", keep: cycles);
+                Material.SetTexture("_EmissiveColorMap", glow);
+                if (cycles)
+                {
+                    var topDown = new Color32[p.Glow.Length];   // Suit Tailor's cycling takes the glow top row first
+                    for (int y = 0; y < p.GlowSize; y++) Array.Copy(p.Glow, y * p.GlowSize, topDown, (p.GlowSize - 1 - y) * p.GlowSize, p.GlowSize);
+                    Painter.CycleGlow(glow, topDown, p.Rainbow);
+                }
             }
-            else Painter.CycleGlow(glowTex, p.Glow, null);   // stops any rainbow this texture had
+            if (oldAlbedo != null) UnityEngine.Object.Destroy(oldAlbedo);
+            if (oldGlow != null) UnityEngine.Object.Destroy(oldGlow);   // its rainbow cycling stops by itself
+        }
+
+        /// <summary>A texture from painted pixels. keep: it stays readable and uncompressed (a rainbow glow). Otherwise
+        /// only the graphics card keeps it, compressed if the CompressArmorLooks setting is on.</summary>
+        static Texture2D NewTexture(int w, int h, Color32[] px, string name, bool keep)
+        {
+            bool compress = !keep && Plugin.Compress.Value && w % 4 == 0 && h % 4 == 0;
+            // without an alpha channel Texture2D.Compress picks DXT1, half the size of DXT5
+            var t = new Texture2D(w, h, compress ? TextureFormat.RGB24 : TextureFormat.RGBA32, true, false) { name = name };
+            t.SetPixels32(px);
+            if (!compress) { t.Apply(true, !keep); return t; }
+            t.Apply(true, false);   // mipmaps first: they can't be made from compressed pixels
+            t.Compress(false);
+            t.Apply(false, true);
+            return t;
         }
 
         /// <summary>A copy of the game's suit material, made into armor: the suit's keywords with the glow map on (a
@@ -221,16 +284,91 @@ namespace ArmorTailorMod
             return t;
         }
 
-        /// <summary>Lets go of the material and textures (the item came off, or its body is gone).</summary>
+        void Destroy()
+        {
+            if (Material != null) UnityEngine.Object.Destroy(Material);
+            if (albedo != null) UnityEngine.Object.Destroy(albedo);
+            if (glow != null) UnityEngine.Object.Destroy(glow);   // its rainbow cycling stops by itself
+            Material = null; albedo = glow = null;
+        }
+    }
+
+    /// <summary>One place an item is drawn: on one body, or on the designer's preview. It asks for the look to show,
+    /// holds the shared <see cref="PaintedLook"/> for it while it's shown, and hands the material to whoever is drawing
+    /// the item each time it changes.</summary>
+    internal class Slot
+    {
+        static readonly List<Slot> live = new List<Slot>();
+
+        readonly string id;
+        string wantKey;
+        ItemLook want;
+        PaintedLook have, next;   // showing now; being painted to show next
+        /// <summary>Called with the material each time there's a new one to show.</summary>
+        public Action<Material> Ready;
+
+        public Slot(string id) { this.id = id; live.Add(this); }
+
+        public Material Material => have?.Material;
+
+        /// <summary>Show this look (null: the item's own look: Ready gets Company Armor's material).</summary>
+        public void Want(ItemLook look)
+        {
+            if (look == null)
+            {
+                want = null; wantKey = null;
+                Ready?.Invoke(CompanyArmorMod.Api.LookMaterial(id));
+                Drop();
+                return;
+            }
+            want = look.Clone();
+            foreach (var t in want.TextureIds) TexShare.Want(t);   // another player's texture: asked for; when it arrives the look is painted again
+            wantKey = LookSet.KeyOf(want) + (look.AnyGlow && Painter.GlowTemplate != null ? "+g" : "");
+            if (have != null && have.Key == wantKey) Ready?.Invoke(have.Material);
+            else Pump();   // a look that's already painted (another body has it, or this one just had) shows at once
+        }
+
+        /// <summary>Every frame: paint what's wanted, then let go of what nothing shows any more.</summary>
+        public static void PumpAll()
+        {
+            PaintedLook.PumpAll();
+            for (int i = live.Count - 1; i >= 0; i--)
+            {
+                try { live[i].Pump(); }
+                catch (Exception e) { Plugin.Log.LogError("Showing an armor look failed: " + e); }
+            }
+            PaintedLook.Sweep();
+        }
+
+        void Pump()
+        {
+            // the game's suit material (which can glow) turned up: glowing looks are painted again, with their glow
+            if (want != null && want.AnyGlow && Painter.GlowTemplate != null && wantKey != null && !wantKey.EndsWith("+g")) wantKey += "+g";
+            // one look at a time: while one is being painted, a newer edit waits its turn
+            if (next == null && want != null && wantKey != null && wantKey != have?.Key) next = PaintedLook.Take(id, want, wantKey);
+            if (next == null) return;
+            if (next.Failed) { next.Release(); next = null; wantKey = have?.Key; return; }   // keeps what it shows
+            if (next.Material == null) return;
+            if (next.Key != wantKey) { next.Release(); next = null; return; }   // the look changed while it was painted
+            var old = have;
+            have = next; next = null;
+            Ready?.Invoke(have.Material);
+            old?.Release();
+        }
+
+        void Drop()
+        {
+            have?.Release(); next?.Release();
+            have = next = null;
+        }
+
+        /// <summary>Lets go of its look (the item came off, or its body is gone).</summary>
         public void Destroy()
         {
             live.Remove(this);
             Ready = null;
-            if (glowTex != null) Painter.CycleGlow(glowTex, new Color32[0], null);
-            if (mat != null) UnityEngine.Object.Destroy(mat);
-            if (albedo != null) UnityEngine.Object.Destroy(albedo);
-            if (glowTex != null) UnityEngine.Object.Destroy(glowTex);
-            mat = null; albedo = glowTex = null;
+            want = null; wantKey = null;
+            Drop();
         }
     }
 }

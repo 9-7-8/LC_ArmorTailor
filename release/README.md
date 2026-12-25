@@ -21,7 +21,7 @@ The preview model on the right wears the piece you're painting, so you see every
 
 ## Needs
 - [Suit Tailor](https://github.com/9-7-8/LC_SuitTailor) 0.6.0 or newer
-- [Company Armor](https://github.com/9-7-8/LC_CompanyArmor) 0.3.0 or newer
+- [Company Armor](https://github.com/9-7-8/LC_CompanyArmor) 0.3.3 or newer
 
 Works with or without MoreCompany (the tab sits in MoreCompany's cosmetics screen, or in Suit Tailor's own screen), and with LethalConfig for its one setting: *ShowOthersArmorLooks* (turn it off to see everyone else's armor in its normal look).
 

@@ -19,8 +19,8 @@ namespace ArmorTailorMod
         /// <summary>Per texel: height on the piece (U) and distance around it (S), in the model's own units.</summary>
         public float[] U, S;
         public float Height = 1f;
+        /// <summary>The item's own picture: where painting starts, and (by its brightness) the shading it keeps.</summary>
         public Color32[] Base;
-        public float[] L;
         /// <summary>Average brightness of the main part and the trim (index 1 and 2), for keeping the texture's shading.</summary>
         public float[] RefL = new float[3];
         /// <summary>Average colour of the main part and the trim: where a new look starts.</summary>
@@ -43,13 +43,10 @@ namespace ArmorTailorMod
             try
             {
                 var mesh = CompanyArmorMod.Api.LookMesh(id);
-                var mat = CompanyArmorMod.Api.LookMaterial(id);
-                var tex = mat != null && mat.HasProperty("_BaseColorMap") ? mat.GetTexture("_BaseColorMap") as Texture2D : null;
-                if (mesh == null || tex == null) { Plugin.Log.LogWarning($"{id}: no model or texture to paint"); return null; }
+                var px = CompanyArmorMod.Api.LookPixels(id, out int w, out int h);
+                if (mesh == null || px == null) { Plugin.Log.LogWarning($"{id}: no model or texture to paint"); return null; }
                 // read on the main thread; the rest runs on a worker
                 var verts = mesh.vertices; var uvs = mesh.uv; var tris = mesh.triangles;
-                var px = tex.GetPixels32();
-                int w = tex.width, h = tex.height;
                 return Task.Run(() =>
                 {
                     try { return Build(verts, uvs, tris, px, w, h); }
@@ -62,8 +59,7 @@ namespace ArmorTailorMod
         /// <summary>The work itself (worker thread, no Unity objects).</summary>
         internal static PieceMap Build(Vector3[] verts, Vector2[] uvs, int[] tris, Color32[] px, int w, int h)
         {
-            var m = new PieceMap { W = w, H = h, Base = px, Region = new byte[w * h], U = new float[w * h], S = new float[w * h], L = new float[w * h] };
-            for (int i = 0; i < px.Length; i++) m.L[i] = (0.2126f * px[i].r + 0.7152f * px[i].g + 0.0722f * px[i].b) / 255f;
+            var m = new PieceMap { W = w, H = h, Base = px, Region = new byte[w * h], U = new float[w * h], S = new float[w * h] };
 
             // the model's own frame: height from its lowest point, distance around its vertical axis
             float minY = float.MaxValue, maxY = float.MinValue, minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
@@ -170,7 +166,7 @@ namespace ArmorTailorMod
             {
                 int r = m.Region[k];
                 if (r == 0) continue;
-                acc[r, 0] += px[k].r; acc[r, 1] += px[k].g; acc[r, 2] += px[k].b; acc[r, 3] += m.L[k]; acc[r, 4]++;
+                acc[r, 0] += px[k].r; acc[r, 1] += px[k].g; acc[r, 2] += px[k].b; acc[r, 3] += SuitTailor.PixelMath.Lum(px[k]); acc[r, 4]++;
             }
             for (int r = 1; r <= 2; r++)
             {

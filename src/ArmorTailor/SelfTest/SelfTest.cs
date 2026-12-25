@@ -55,10 +55,28 @@ namespace ArmorTailorMod
             var tex = m != null && m.HasProperty("_BaseColorMap") ? m.GetTexture("_BaseColorMap") as Texture2D : null;
             var map = PieceMap.Get(id);
             if (tex == null || map == null || tex.width != map.W) return null;
-            var px = tex.GetPixels32();
+            var px = Pixels(tex);
             long r = 0, g = 0, b = 0, n = 0;
             for (int k = 0; k < px.Length; k++) if (map.Region[k] == 1) { r += px[k].r; g += px[k].g; b += px[k].b; n++; }
             return n == 0 ? (Color32?)null : new Color32((byte)(r / n), (byte)(g / n), (byte)(b / n), 255);
+        }
+        /// <summary>A texture's pixels, bottom row first. Painted looks aren't readable (0.1.2), so they're read back
+        /// from the graphics card.</summary>
+        static Color32[] Pixels(Texture2D tex)
+        {
+            if (tex.isReadable) return tex.GetPixels32();
+            var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var prev = RenderTexture.active;
+            Graphics.Blit(tex, rt);
+            RenderTexture.active = rt;
+            var read = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false, false);
+            read.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0);
+            read.Apply();
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+            var px = read.GetPixels32();
+            UnityEngine.Object.Destroy(read);
+            return px;
         }
         static string S(Color32? c) => c.HasValue ? $"({c.Value.r},{c.Value.g},{c.Value.b})" : "none";
         static bool Reddish(Color32? c) => c.HasValue && c.Value.r > c.Value.g + 60 && c.Value.r > c.Value.b + 60;
@@ -150,7 +168,7 @@ namespace ArmorTailorMod
                 var tex = tab.ModelMaterialForTest?.GetTexture("_BaseColorMap") as Texture2D;
                 var map = PieceMap.Get(Kevlar);
                 int light = 0, red = 0;
-                if (tex != null) { var px = tex.GetPixels32(); for (int k = 0; k < px.Length; k++) if (map.Region[k] == 1) { if (px[k].g > 150) light++; else if (px[k].r > px[k].g + 60) red++; } }
+                if (tex != null) { var px = Pixels(tex); for (int k = 0; k < px.Length; k++) if (map.Region[k] == 1) { if (px[k].g > 150) light++; else if (px[k].r > px[k].g + 60) red++; } }
                 Check(light > 500 && red > 500, "menu: horizontal stripes paint both colours over the vest", $"light {light}, red {red}");
                 yield return Shot("menu-kevlar-stripes");
                 // boots: main red, trim green (which part covers what on a dark piece)
